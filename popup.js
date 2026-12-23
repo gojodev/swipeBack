@@ -1,63 +1,95 @@
-const inactiveIndicator = document.getElementById("status-inactive");
-const statusMessage = document.getElementById("status-message");
-const reloadButton = document.getElementById("reload-button");
-const navButtons = document.getElementById("nav-buttons");
-const backButton = document.getElementById("back-button");
-const forwardButton = document.getElementById("forward-button");
-const animationsToggle = document.getElementById("animations-toggle");
+const { DEFAULTS, siteName } = globalThis.SwipeBack;
+const byId = (id) => document.getElementById(id);
 
-function showUnavailable(tab) {
-  const reloadable = /^https?:/.test(tab.url || "");
-  statusMessage.textContent = reloadable
-    ? "Reload this page to activate SwipeBack"
-    : "SwipeBack can't run on this page — use these buttons to navigate instead";
-  reloadButton.classList.toggle("hidden", !reloadable);
-  navButtons.classList.toggle("hidden", reloadable);
-  inactiveIndicator.classList.remove("hidden");
+const siteToggle = byId("site-toggle");
+const animationsToggle = byId("animations-toggle");
+const distances = document.getElementsByName("distance");
 
-  reloadButton.onclick = () => {
-    chrome.tabs.reload(tab.id);
-    window.close();
-  };
+async function start() {
+  byId("version").textContent = `v${chrome.runtime.getManifest().version}`;
 
-  backButton.onclick = () => {
-    chrome.tabs.goBack(tab.id).catch(() => {});
-    window.close();
-  };
+  const settings = await chrome.storage.sync.get(DEFAULTS);
+  animationsToggle.checked = settings.animationsEnabled;
+  for (const option of distances) option.checked = option.value === settings.swipeDistance;
 
-  forwardButton.onclick = () => {
-    chrome.tabs.goForward(tab.id).catch(() => {});
-    window.close();
-  };
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab) return;
+  const problem = await startIn(tab.id);
+  if (problem) showUnavailable(tab, problem);
+  else showSite(tab, settings);
 }
 
-function checkContentScriptStatus() {
-  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    if (tabs.length === 0) return;
-    const tab = tabs[0];
+// If SwipeBack isn't in the page yet, start it there. That saves the user a reload.
+// Returns what went wrong, if anything.
+async function startIn(tabId) {
+  if (await answers(tabId)) return "";
+  try {
+    const [{ js: files }] = chrome.runtime.getManifest().content_scripts;
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files });
+  } catch (error) {
+    return error.message;
+  }
+  return (await answers(tabId)) ? "" : "SwipeBack didn't start";
+}
 
-    chrome.tabs.sendMessage(tab.id, { action: "checkStatus" }, (response) => {
-      const available =
-        !chrome.runtime.lastError && Boolean(response && response.active);
-      if (available) {
-        inactiveIndicator.classList.add("hidden");
-        reloadButton.classList.add("hidden");
-      } else {
-        showUnavailable(tab);
-      }
+function answers(tabId) {
+  return chrome.tabs.sendMessage(tabId, { type: "status" }, { frameId: 0 }).then(
+    (response) => Boolean(response?.active),
+    () => false
+  );
+}
+
+function showSite(tab, { disabledSites }) {
+  // Local files have no site to switch off.
+  const site = URL.canParse(tab.url) ? siteName(new URL(tab.url).hostname) : "";
+  byId("site").hidden = false;
+  byId("site-name").textContent = site || "this page";
+  byId("site-name").title = site; // long names are cut off
+  siteToggle.hidden = !site;
+  siteToggle.checked = !disabledSites.includes(site);
+  showSiteState();
+
+  siteToggle.addEventListener("change", async () => {
+    showSiteState();
+    const stored = await chrome.storage.sync.get(DEFAULTS);
+    const others = stored.disabledSites.filter((name) => name !== site);
+    chrome.storage.sync.set({ disabledSites: siteToggle.checked ? others : [...others, site] });
+  });
+}
+
+function showSiteState() {
+  byId("site").classList.toggle("on", siteToggle.checked);
+  byId("site-state").textContent = siteToggle.checked ? "On for" : "Off for";
+}
+
+function showUnavailable(tab, problem) {
+  // Opera blocks extensions on Google and other search engines unless the user allows it.
+  const isSearchPage = navigator.userAgent.includes("OPR/") && problem.includes("ExtensionsSettings policy");
+  byId("unavailable").hidden = false;
+  byId("search-page").hidden = !isSearchPage;
+  byId("blocked").hidden = isSearchPage;
+  byId("settings-button").addEventListener("click", () => {
+    chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` });
+  });
+
+  const go = (button, move) => {
+    button.addEventListener("click", () => {
+      move(tab.id).then(
+        () => window.close(),
+        () => (button.disabled = true) // no page in that direction
+      );
     });
-  });
-}
-
-function loadSettings() {
-  chrome.storage.sync.get({ animationsEnabled: true }, (settings) => {
-    animationsToggle.checked = settings.animationsEnabled;
-  });
+  };
+  go(byId("back-button"), (id) => chrome.tabs.goBack(id));
+  go(byId("forward-button"), (id) => chrome.tabs.goForward(id));
 }
 
 animationsToggle.addEventListener("change", () => {
   chrome.storage.sync.set({ animationsEnabled: animationsToggle.checked });
 });
 
-checkContentScriptStatus();
-loadSettings();
+for (const option of distances) {
+  option.addEventListener("change", () => chrome.storage.sync.set({ swipeDistance: option.value }));
+}
+
+start();

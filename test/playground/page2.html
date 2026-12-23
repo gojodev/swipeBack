@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SwipeBack playground: page 2</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+
+  <body>
+    <main>
+      <p class="eyebrow">[ page 2 of 3 ]</p>
+      <h1>The tricky <em>cases.</em></h1>
+      <p>
+        Swiping over plain page like this goes back or forward. In the boxes below, scroll sideways as far as it goes
+        and keep going. You should stay on this page until you stop, wait a second and swipe again.
+      </p>
+      <a class="button" href="page3.html">Go to page 3</a>
+
+      <section>
+        <h2>A long line of code</h2>
+        <pre id="code"></pre>
+      </section>
+
+      <section>
+        <h2>A wide table</h2>
+        <div class="scroll"><table id="table"></table></div>
+      </section>
+
+      <section>
+        <h2>Text fields</h2>
+        <input id="address" aria-label="A long web address" />
+        <textarea id="notes" wrap="off" rows="3" aria-label="Text that doesn't wrap"></textarea>
+      </section>
+
+      <section>
+        <h2>A carousel that snaps</h2>
+        <div class="scroll cards snap" id="snapping"></div>
+      </section>
+
+      <section>
+        <h2>A carousel without real scrolling</h2>
+        <div class="clip"><div class="cards" id="sliding"></div></div>
+      </section>
+
+      <section>
+        <h2>Right-to-left text</h2>
+        <div class="scroll line" dir="rtl" id="arabic"></div>
+      </section>
+
+      <section>
+        <h2>Inside an embedded frame</h2>
+        <iframe id="frame" title="A frame with a long line of text"></iframe>
+      </section>
+
+      <section>
+        <h2>A map that uses the touchpad itself</h2>
+        <p class="note">Swiping here never leaves the page. It moves the dots.</p>
+        <canvas id="map" width="1200" height="320"></canvas>
+      </section>
+
+      <section>
+        <h2>A site with its own arrows</h2>
+        <p class="note">These must stay where they are, and stay clickable, while you swipe over them.</p>
+        <button id="leftArrow">&larr; Previous</button>
+        <button id="rightArrow">Next &rarr;</button>
+        <button id="open">Open a dialog</button>
+        <dialog id="dialog">
+          <p>Swiping over a dialog works too, and the arrow shows above it.</p>
+          <form method="dialog"><button>Close</button></form>
+        </dialog>
+      </section>
+    </main>
+
+    <script>
+      const byId = (id) => document.getElementById(id);
+      const sentence = "The quick brown fox jumps over the lazy dog, then scrolls sideways to read the rest. ";
+
+      byId("code").textContent = `const pangram = "${sentence.repeat(5).trim()}";`;
+      byId("address").value = `https://example.com/search?q=${encodeURIComponent(sentence.repeat(3))}`;
+      byId("notes").value = Array(3).fill(sentence.repeat(4)).join("\n");
+      byId("arabic").textContent = "السلام عليكم ورحمة الله وبركاته، هذا نص طويل للقراءة من اليمين إلى اليسار. ".repeat(6);
+      byId("table").innerHTML = "<tr>" + Array.from({ length: 16 }, (_, i) => `<td>Column ${i + 1}</td>`).join("") + "</tr>";
+      const cards = Array.from({ length: 8 }, (_, i) => `<div class="card">${i + 1}</div>`).join("");
+      byId("snapping").innerHTML = byId("sliding").innerHTML = cards;
+      byId("frame").srcdoc = `<meta name="color-scheme" content="light dark" />
+        <body style="margin:0;font:15px monospace">
+        <div style="overflow-x:auto;white-space:nowrap;padding:24px">${sentence.repeat(5)}</div>`;
+
+      let offset = 0;
+      byId("sliding").addEventListener("wheel", ({ deltaX, currentTarget }) => {
+        const room = currentTarget.scrollWidth - currentTarget.parentElement.clientWidth;
+        offset = Math.max(-room, Math.min(0, offset - deltaX));
+        currentTarget.style.translate = `${offset}px`;
+      }, { passive: true });
+
+      const map = byId("map").getContext("2d");
+      let [x, y] = [0, 0];
+      function drawMap() {
+        map.clearRect(0, 0, 1200, 320);
+        map.fillStyle = "#969696";
+        for (let left = -((x % 40) + 40); left < 1240; left += 40) {
+          for (let top = -((y % 40) + 40); top < 360; top += 40) map.fillRect(left, top, 5, 5);
+        }
+      }
+      byId("map").addEventListener("wheel", (event) => {
+        event.preventDefault();
+        x += event.deltaX;
+        y += event.deltaY;
+        drawMap();
+      }, { passive: false });
+      drawMap();
+
+      byId("open").addEventListener("click", () => byId("dialog").showModal());
+    </script>
+  </body>
+</html>

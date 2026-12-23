@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <linearGradient id="accent" x2="1" y2="1">
+    <stop stop-color="#ffffff" />
+    <stop offset="1" stop-color="#969696" />
+  </linearGradient>
+  <rect width="16" height="16" rx="4" fill="url(#accent)" />
+  <g fill="#0a0a0a">
+    <path d="M2 8l6-6v3.5L5.5 8 8 10.5V14z" />
+    <path d="M8 8l6-6v3.5L11.5 8 14 10.5V14z" opacity="0.5" />
+  </g>
+</svg>
