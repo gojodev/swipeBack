@@ -57,7 +57,7 @@ export default function (lab) {
   });
   stays("right-to-left text, which scrolls the other way", scroller("", LONG_TEXT, "dir=rtl"), async (tab) => {
     await tab.swipe(-30, { on: "#here" });
-    assert.ok((await tab.evaluate("document.querySelector('#here').scrollLeft")) < -100);
+    await tab.waitFor("here.scrollLeft < -100");
   });
   stays("a reversed row of cards", `<div id=here style="display:flex;flex-direction:row-reverse;width:600px;overflow-x:auto">${`<div style="flex:none;width:400px;height:100px">card</div>`.repeat(5)}</div>`, (tab) => tab.swipe(-30, { on: "#here" }));
   stays("vertical Japanese-style text", `<div id=here style="writing-mode:vertical-rl;width:600px;height:200px;overflow-x:auto">${LONG_TEXT.repeat(4)}</div>`, (tab) => tab.swipe(-30, { on: "#here" }));
@@ -80,6 +80,14 @@ export default function (lab) {
     await tab.swipe(-20, { on: "#here", events: 14 });
   }, { settle: 500 });
 
+  // From the same site, because made-up mouse movements don't tell a page that a frame from elsewhere is under the pointer.
+  stays("a frame in a wide box with only a few pixels left to scroll, after a pause to read", () => `<div id=outer style="width:600px;overflow-x:auto"><div style="width:2000px"><iframe id=here style="width:600px;height:200px" src="${lab.server.add("<p>frame")}"></iframe></div></div>`, async (tab) => {
+    await tab.evaluate("outer.scrollLeft = 150");
+    await tab.swipe(-15, { on: "#here", events: 9 });
+    await sleep(1500);
+    await tab.flick(-1, { on: "#here" });
+  }, { settle: 500 });
+
   // Other uses of the touchpad
   const tall = `<div style="height:20000px">tall`;
   stays("scrolling down while drifting sideways", tall, (tab) => tab.swipe(-8, { dy: 40, events: 50 }));
@@ -90,17 +98,27 @@ export default function (lab) {
     await sleep(350);
     await tab.swipe(-30, { events: 4 });
   });
-  stays("changing your mind and swiping back again", tall, async (tab) => {
-    await tab.swipe(-30, { events: 4 });
-    await tab.swipe(30, { events: 14 });
-  });
+  // Sent in one go, because a pause between the two would make them separate swipes.
+  stays("changing your mind and swiping back again", tall, (tab) => tab.wheel([...Array(4).fill([-30]), ...Array(14).fill([30])]));
   stays("one notch of a mouse wheel", tall, (tab) => tab.wheel([[-240]]));
   stays("pinch to zoom", tall, (tab) => tab.swipe(-30, { modifiers: 2 }));
   stays("shift and scroll", tall, (tab) => tab.swipe(-30, { modifiers: 8 }));
+  stays("Alt and scroll", tall, (tab) => tab.swipe(-30, { modifiers: 1 }));
+  stays("the Windows or Command key and scroll", tall, (tab) => tab.swipe(-30, { modifiers: 4 }));
   stays("selecting text with the button held down", tall, (tab) => tab.swipe(-30, { buttons: 1 }));
   stays("moving around while zoomed in", tall, async (tab) => {
     await tab.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
     await tab.waitFor("visualViewport.scale > 1.9");
+    await tab.swipe(-30);
+  }, { reuse: false });
+  stays("moving around while zoomed in, over a frame", () => `<iframe style="position:fixed;inset:0;width:100vw;height:100vh" src="${lab.server.url(lab.server.add("<p>frame"), "localhost")}"></iframe>`, async (tab) => {
+    await tab.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+    await tab.waitFor("visualViewport.scale > 1.9");
+    await tab.swipe(-30, { events: 14 });
+  }, { settle: 500, reuse: false });
+  stays("a game that has captured the pointer", `<div id=here style="background:teal">game`, async (tab) => {
+    await tab.evaluate("here.requestPointerLock()", { userGesture: true });
+    await tab.waitFor("document.pointerLockElement");
     await tab.swipe(-30);
   }, { reuse: false });
   stays("a full-screen video", `<div id=here style="background:teal">video`, async (tab) => {
@@ -116,6 +134,7 @@ export default function (lab) {
     await tab.swipe(-30);
   });
   stays("a site that switches swipe navigation off", `<style>html{overscroll-behavior-x:none}</style>${tall}`, (tab) => tab.swipe(-30));
+  stays("a site that switches swipe navigation off on its <body>", `<style>body{overscroll-behavior-x:none}</style>${tall}`, (tab) => tab.swipe(-30));
   stays("a frame in a site that switches swipe navigation off", () => `<style>html{overscroll-behavior-x:none}</style><iframe id=here style="width:600px;height:300px" src="${lab.server.url(lab.server.add("<p>frame"), "localhost")}"></iframe>`, (tab) => tab.swipe(-30, { on: "#here", events: 14 }), { settle: 500 });
   stays("made-up events sent by a script", tall, (tab) => tab.evaluate(`for(let i=0;i<20;i++)document.body.dispatchEvent(new WheelEvent("wheel",{deltaX:-60,bubbles:true}))`));
 }

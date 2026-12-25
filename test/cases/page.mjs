@@ -1,7 +1,7 @@
 // SwipeBack must not change, cover or break the pages it runs in.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sleep } from "../browser.mjs";
+import { sleep, until } from "../browser.mjs";
 
 export default function (lab) {
   const page = (name, body, run) => test(name, () => lab.visit(body, {}, run));
@@ -9,8 +9,9 @@ export default function (lab) {
   page("adds nothing until you swipe, and cleans up when you stop", "<p>hello", async (tab) => {
     const count = () => tab.evaluate("document.querySelectorAll('*').length");
     const original = await count();
-    await tab.swipe(-30, { events: 4 });
-    assert.match(await tab.arrow(), /^back\b/);
+    const swipe = tab.swipe(-30, { events: 4 });
+    await until(async () => /^back\b/.test(await tab.arrow()), 1000, "the arrow");
+    await swipe;
     await sleep(700);
     assert.equal(await tab.arrow(), null);
     assert.equal(await count(), original);

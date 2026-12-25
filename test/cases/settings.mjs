@@ -4,8 +4,8 @@ import { test } from "node:test";
 import { sleep, until } from "../browser.mjs";
 
 export default function (lab) {
-  const inPopup = async (tab, use) => {
-    const popup = await lab.browser.popup(tab);
+  const inPopup = async (tab, use, options) => {
+    const popup = await lab.browser.popup(tab, options);
     const result = await use(popup);
     await popup.evaluate("window.close()").catch(() => {});
     await sleep(150);
@@ -55,6 +55,21 @@ export default function (lab) {
       await sleep(500);
     }));
 
+  for (const [way, press] of [["Alt + arrow", (tab) => tab.key("ArrowLeft")], ["mouse button", (tab) => tab.button("back")]]) {
+    for (const [setting, toggle] of [["the arrow hidden", "animations-toggle"], ["the site switched off", "site-toggle"]]) {
+      test(`${way}, with ${setting}: goes back without it`, () =>
+        lab.visit("<p>hello", {}, async (tab) => {
+          await tab.evaluate(`new MutationObserver(() => { if (document.querySelector("swipeback-arrow")) document.cookie = "seen=1"; }).observe(document.documentElement, { childList: true })`);
+          await inPopup(tab, click(toggle));
+          await press(tab);
+          assert.equal(await tab.outcome("back"), "back");
+          assert.equal(await tab.arrow(), null);
+          assert.equal(await tab.evaluate("document.cookie"), "");
+          await inPopup(tab, click(toggle));
+        }));
+    }
+  }
+
   test("a page where SwipeBack isn't running yet works as soon as the popup opens", () =>
     lab.visit("<p>hello", {}, async (tab) => {
       await tab.evaluate("document.dispatchEvent(new Event('swipeback:teardown'))");
@@ -78,15 +93,16 @@ export default function (lab) {
     await tab.close();
   });
 
-  test("back and forward buttons on pages where extensions can't run", async () => {
-    const tab = await lab.browser.open(lab.server.url("/before"));
-    await tab.goto("chrome://version/");
-    const popup = await lab.browser.popup(tab);
-    assert.match(await read(popup), /^not available here/i);
-    await click("forward-button")(popup);
-    await popup.waitFor("document.getElementById('forward-button').disabled");
-    await click("back-button")(popup);
-    await tab.waitFor("location.pathname === '/before'");
-    await tab.close();
+  test("where SwipeBack can't run, the popup shows just the settings", async () => {
+    const pdf = lab.server.url(lab.server.add("%PDF-1.4", { type: "application/pdf" }));
+    for (const url of [pdf, "chrome://version/"]) {
+      const tab = await lab.browser.open(lab.server.url("/before"));
+      await tab.goto(url);
+      await inPopup(tab, async (popup) => {
+        await sleep(500);
+        assert.match(await read(popup), /^swipe distance/i);
+      }, { card: false });
+      await tab.close();
+    }
   });
 }

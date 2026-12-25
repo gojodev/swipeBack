@@ -15,8 +15,8 @@ async function start() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab) return;
   const problem = await startIn(tab.id);
-  if (problem) showUnavailable(tab, problem);
-  else showSite(tab, settings);
+  if (!problem) showSite(tab, settings);
+  else if (isSearchPage(problem)) showSearchPage();
 }
 
 // If SwipeBack isn't in the page yet, start it there. That saves the user a reload.
@@ -41,7 +41,7 @@ function answers(tabId) {
 
 function showSite(tab, { disabledSites }) {
   // Local files have no site to switch off.
-  const site = URL.canParse(tab.url) ? siteName(new URL(tab.url).hostname) : "";
+  const site = /^https?:/.test(tab.url) ? siteName(new URL(tab.url).hostname) : "";
   byId("site").hidden = false;
   byId("site-name").textContent = site || "this page";
   byId("site-name").title = site; // long names are cut off
@@ -62,26 +62,16 @@ function showSiteState() {
   byId("site-state").textContent = siteToggle.checked ? "On for" : "Off for";
 }
 
-function showUnavailable(tab, problem) {
-  // Opera blocks extensions on Google and other search engines unless the user allows it.
-  const isSearchPage = navigator.userAgent.includes("OPR/") && problem.includes("ExtensionsSettings policy");
-  byId("unavailable").hidden = false;
-  byId("search-page").hidden = !isSearchPage;
-  byId("blocked").hidden = isSearchPage;
+// Opera blocks extensions on Google and other search engines unless the user allows it.
+function isSearchPage(problem) {
+  return navigator.userAgent.includes("OPR/") && problem.includes("ExtensionsSettings policy");
+}
+
+function showSearchPage() {
+  byId("search-page").hidden = false;
   byId("settings-button").addEventListener("click", () => {
     chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` });
   });
-
-  const go = (button, move) => {
-    button.addEventListener("click", () => {
-      move(tab.id).then(
-        () => window.close(),
-        () => (button.disabled = true) // no page in that direction
-      );
-    });
-  };
-  go(byId("back-button"), (id) => chrome.tabs.goBack(id));
-  go(byId("forward-button"), (id) => chrome.tabs.goForward(id));
 }
 
 animationsToggle.addEventListener("change", () => {

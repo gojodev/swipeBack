@@ -55,8 +55,18 @@ export async function openBrowser({ extension = ROOT, network = false } = {}) {
   process.once("exit", kill);
 
   const portFile = path.join(profile, "DevToolsActivePort");
-  await until(() => existsSync(portFile) && readFileSync(portFile, "utf8").includes("\n"), 40000, "Opera GX to start");
-  const [port, address] = readFileSync(portFile, "utf8").trim().split("\n");
+  const readPort = () => {
+    try {
+      return readFileSync(portFile, "utf8").trim().split("\n");
+    } catch {
+      return []; // not there yet, or Opera is still writing it
+    }
+  };
+  await until(() => readPort().length === 2, 40000, "Opera GX to start").catch((error) => {
+    kill(); // or the tests would wait for it forever
+    throw error;
+  });
+  const [port, address] = readPort();
   const browser = new Browser(await connect(`ws://127.0.0.1:${port}${address}`));
   browser.close = async () => {
     const exited = new Promise((resolve) => child.once("exit", resolve));
@@ -162,7 +172,7 @@ class Browser {
   }
 
   // Opens the real popup over a tab's window.
-  async popup(tab) {
+  async popup(tab, { card = true } = {}) {
     const { windowId } = await this.send("Browser.getWindowForTarget", { targetId: tab.targetId });
     const worker = await this.worker();
     await until(async () => {
@@ -172,13 +182,26 @@ class Browser {
     const isPopup = ({ url }) => url === `chrome-extension://${this.extensionId}/popup.html`;
     const target = await until(async () => (await this.targets("page")).find(isPopup), 3000, "the popup");
     const popup = await this.attach(target.targetId);
-    await popup.waitFor("document.querySelector('main > :not([hidden]) .eyebrow')?.innerText");
+    const ready = card ? "document.querySelector('main > :not([hidden]) .eyebrow')?.innerText" : "document.querySelector('[name=distance]:checked')";
+    await popup.waitFor(ready);
     return popup;
   }
 
   async worker() {
     const target = (await this.targets("service_worker")).find(({ url }) => url.includes(this.extensionId));
     return this.attach(target.targetId);
+  }
+
+  // Opera puts the worker to sleep after half a minute, but never while something is attached to it.
+  async stopWorker() {
+    const running = async () => (await this.targets("service_worker")).find(({ url }) => url.includes(this.extensionId));
+    await this.send("Target.closeTarget", { targetId: (await running()).targetId });
+    await until(async () => !(await running()), 3000, "the worker to stop");
+  }
+
+  async startWorker() {
+    const helper = await this.extensionPage();
+    await helper.evaluate("chrome.runtime.sendMessage({}).catch(() => {})");
   }
 }
 
@@ -270,6 +293,29 @@ class Tab {
     return this.wheel(Array(events).fill([dx, dy]), options);
   }
 
+  // Alt + an arrow key, held for a number of repeats. The page may leave before it has answered.
+  async key(name, { modifiers = 1, repeat = 0, ...options } = {}) {
+    const code = { ArrowLeft: 37, ArrowRight: 39 }[name];
+    const key = { key: name, code: name, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code, modifiers, ...options };
+    await this.input("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
+    for (let i = 0; i < repeat; i++) {
+      await sleep(40);
+      await this.input("Input.dispatchKeyEvent", { type: "rawKeyDown", autoRepeat: true, ...key });
+    }
+    await this.input("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+  }
+
+  // The buttons on the side of a mouse: "back" or "forward".
+  async button(button, { on } = {}) {
+    const event = { ...(await this.pointAt(on)), button, clickCount: 1 };
+    await this.input("Input.dispatchMouseEvent", { type: "mousePressed", ...event, buttons: button === "back" ? 8 : 16 });
+    await this.input("Input.dispatchMouseEvent", { type: "mouseReleased", ...event });
+  }
+
+  input(method, params) {
+    return Promise.race([this.send(method, params).catch(() => {}), sleep(300)]);
+  }
+
   flick(sign, options) {
     return this.wheel(flick(sign), options);
   }
@@ -285,7 +331,8 @@ export class Lab {
   idle = [];
 
   async start(options) {
-    [this.browser, this.server] = await Promise.all([openBrowser(options), startServer()]);
+    this.server = await startServer();
+    this.browser = await openBrowser(options);
   }
 
   // Opens a page with another one before it and a third one after it, so a test can tell whether it
@@ -312,8 +359,8 @@ export class Lab {
   }
 
   async stop() {
-    this.server.close();
-    await this.browser.close();
+    this.server?.close();
+    await this.browser?.close();
   }
 }
 

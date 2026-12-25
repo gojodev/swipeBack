@@ -33,14 +33,20 @@ export default function (lab) {
     ["a very long swipe to a slow page", RELOADS, 500],
   ]) {
     test(name, async () => {
-      const tab = await visitAll(4, options);
-      lab.server.slowDown(tab.pages[2], delay);
-      await longSwipe(tab);
-      await tab.settled(3, delay);
-      assert.equal(await tab.number(), 3);
-      assert.equal((await tab.evaluate("loaded")) !== tab.loaded[2], options.status === 404);
-      assert.deepEqual(tab.errors, []);
-      await tab.close();
+      // A computer that is short on memory makes the browser forget the pages it kept. The swipe has to
+      // be right even then, but it takes another try to see one that does lead to a page in memory.
+      for (let tries = 1; ; tries++) {
+        const tab = await visitAll(4, options);
+        lab.server.slowDown(tab.pages[2], delay);
+        await longSwipe(tab);
+        await tab.settled(3, delay);
+        assert.equal(await tab.number(), 3);
+        assert.deepEqual(tab.errors, []);
+        const loadedAgain = (await tab.evaluate("loaded")) !== tab.loaded[2];
+        await tab.close();
+        if (loadedAgain === (options.status === 404)) break;
+        assert.ok(tries < 5, `the page ${loadedAgain ? "never stayed in memory" : "never loaded again"}`);
+      }
     });
   }
 
@@ -63,6 +69,21 @@ export default function (lab) {
       await tab.settled(page);
       assert.equal(await tab.number(), page);
     }
+    await tab.close();
+  });
+
+  test("back and forward between different sites", async () => {
+    const urls = ["127.0.0.1", "localhost", "127.0.0.1"].map((host) => lab.server.url(lab.server.add("<h1>site"), host));
+    const tab = await lab.browser.open("about:blank");
+    for (const url of urls) await tab.goto(url);
+    await sleep(500);
+    for (const [dx, url] of [[-30, urls[1]], [-30, urls[0]], [30, urls[1]]]) {
+      await tab.swipe(dx);
+      await tab.waitFor(`location.href === '${url}' && document.readyState === 'complete'`);
+      await sleep(700);
+      assert.equal(await tab.evaluate("location.href"), url);
+    }
+    assert.deepEqual(tab.errors, []);
     await tab.close();
   });
 

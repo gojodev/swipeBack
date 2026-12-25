@@ -1,4 +1,5 @@
 // Runs in every page and frame. Listens for sideways swipes and goes back or forward.
+// Alt + arrow keys and the mouse's back and forward buttons get the same arrow.
 (() => {
   const { DEFAULTS, DISTANCES, siteName, SwipeRecognizer, ScrollWatcher, Indicator, ancestors, elementsUnder } =
     globalThis.SwipeBack;
@@ -8,16 +9,18 @@
   const TEARDOWN_EVENT = "swipeback:teardown"; // versions before 2.0 listen for this name too
 
   const isTop = window === window.top;
+  const isMac = navigator.platform.startsWith("Mac"); // where Alt + arrows move through text
   const life = new AbortController();
   const indicator = new Indicator();
 
   let settings = null; // until they have been read
-  let settingsRequested = false;
+  let settingsLoaded = null; // a promise, once they have been asked for
   let watcher = null;
   let lastEvent = null;
   let lastTime = 0;
   let restTimer;
   let aroundFrame = null;
+  let pressTimer;
 
   const recognizer = new SwipeRecognizer({
     getThreshold,
@@ -43,7 +46,7 @@
     if (life.signal.aborted) return;
     // The extension was removed or switched off while this tab stayed open.
     if (!chrome.runtime?.id) return stop();
-    if (!settingsRequested) loadSettings();
+    if (!settingsLoaded) loadSettings();
     // Goes by when events happened, not when they got here, because a busy page receives them late.
     if (event.timeStamp - lastTime > QUIET_MS) endGesture();
     lastTime = event.timeStamp;
@@ -74,15 +77,19 @@
       event.altKey ||
       event.metaKey ||
       event.buttons !== 0 || // selecting text or dragging
-      window.visualViewport?.scale > 1.01 || // zoomed in, so swiping pans around
       isOff()
     );
   }
 
-  function isOff() {
+  function isSiteOff() {
     const host = isTop ? location.hostname : topHostname();
+    return settings?.disabledSites.includes(siteName(host));
+  }
+
+  function isOff() {
     return (
-      settings?.disabledSites.includes(siteName(host)) ||
+      isSiteOff() ||
+      window.visualViewport?.scale > 1.01 || // zoomed in, so swiping pans around; always 1 inside a frame
       Boolean(document.fullscreenElement) || // videos and games
       Boolean(document.pointerLockElement)
     );
@@ -93,10 +100,31 @@
     return URL.canParse(origin) ? new URL(origin).hostname : "";
   }
 
+  function pressedDirection(event) {
+    if (!event.isTrusted) return; // made up by the page
+    if (event.type === "mouseup") return { 3: "back", 4: "forward" }[event.button];
+    if (isMac || !event.altKey || event.ctrlKey || event.shiftKey || event.metaKey) return;
+    return { ArrowLeft: "back", ArrowRight: "forward" }[event.key];
+  }
+
+  function onPress(event) {
+    const direction = pressedDirection(event);
+    if (!direction || isSiteOff()) return;
+    if (!chrome.runtime?.id) return stop();
+    // The browser goes back or forward by itself, unless one of the page's own listeners stops it.
+    pressTimer = setTimeout(() => {
+      if (event.defaultPrevented) return;
+      passOn(direction);
+      report("press", direction);
+    });
+  }
+
   // Nothing has come in for a while. The next event will tell whether the gesture is really over.
   function rest() {
     if (recognizer.state === "swiping") report("cancel");
-    watcher?.rest();
+    if (!watcher) return;
+    watcher.rest();
+    report("rest");
   }
 
   function endGesture() {
@@ -120,6 +148,8 @@
   }
 
   function onFrameSwipe({ phase, direction, travel }) {
+    if (phase === "rest") return aroundFrame?.rest();
+    if (phase === "press") return press(direction);
     if (phase === "start") {
       const frame = document.querySelector("iframe:hover, frame:hover");
       aroundFrame = new ScrollWatcher(frame ? ancestors(frame) : []);
@@ -135,14 +165,37 @@
       indicator.hide();
     } else if (phase === "trigger") {
       navigate(direction);
+    } else if (phase === "press") {
+      press(direction);
     }
+  }
+
+  // There are no fingers to follow, so the arrow slides in by itself.
+  async function press(direction) {
+    await settingsLoaded; // a key can come before them on a page that has just opened
+    if (settings.animationsEnabled && !isSiteOff()) indicator.slideIn(direction, !canNavigate(direction));
   }
 
   function navigate(direction) {
     if (!canNavigate(direction)) return indicator.hide();
     indicator.commit();
-    if (direction === "back") history.back();
-    else history.forward();
+    passOn(direction, Indicator.SLIDE_MS); // it is all the way in already
+    history[direction]();
+  }
+
+  // The next page is often there before the arrow could be seen. Rather than keep the user waiting,
+  // leave a note, so that the arrow carries on over there.
+  function passOn(direction, head = 0) {
+    chrome.storage.session.set({ arrow: { direction, start: Date.now() - head } }).catch(() => {});
+  }
+
+  async function carryOn() {
+    if (!isTop || !chrome.runtime?.id) return;
+    const nextFrame = new Promise(requestAnimationFrame); // nothing can be seen before that
+    const note = chrome.storage.session.get("arrow").catch(() => ({}));
+    const [{ arrow }] = await Promise.all([note, nextFrame, settingsLoaded]);
+    if (!arrow || life.signal.aborted || !settings.animationsEnabled || isSiteOff()) return;
+    indicator.carryOn(arrow.direction, Date.now() - arrow.start);
   }
 
   // Only says no when that is certain: a page can't see history entries that belong to other sites.
@@ -154,9 +207,8 @@
   }
 
   function loadSettings() {
-    settingsRequested = true;
     chrome.storage.onChanged.addListener(onSettingsChanged);
-    chrome.storage.sync.get(DEFAULTS).then(
+    settingsLoaded = chrome.storage.sync.get(DEFAULTS).then(
       (stored) => (settings = stored),
       () => (settings = DEFAULTS)
     );
@@ -171,13 +223,15 @@
   }
 
   function onMessage(message, sender, sendResponse) {
-    if (message.type === "status") sendResponse({ active: true });
+    // A PDF opens in the browser's own viewer, which keeps every movement to itself.
+    if (message.type === "status") sendResponse({ active: document.contentType !== "application/pdf" });
     else if (message.type === "frame-swipe") onFrameSwipe(message);
   }
 
   function stop() {
     life.abort();
     clearTimeout(restTimer);
+    clearTimeout(pressTimer);
     indicator.remove();
     try {
       chrome.runtime.onMessage.removeListener(onMessage);
@@ -188,18 +242,23 @@
   }
 
   function onPageShow({ persisted }) {
-    if (persisted) expectMomentum();
+    if (!persisted) return;
+    expectMomentum();
+    carryOn();
   }
 
-  function hideArrow() {
+  function onPageHide() {
     indicator.remove();
+    clearTimeout(pressTimer); // or it would go off when the user returns
   }
 
   function listen() {
     const { signal } = life;
     document.addEventListener(TEARDOWN_EVENT, stop, { signal });
     window.addEventListener("wheel", onWheel, { passive: true, signal });
-    window.addEventListener("pagehide", hideArrow, { signal });
+    window.addEventListener("keydown", onPress, { capture: true, signal });
+    window.addEventListener("mouseup", onPress, { capture: true, signal });
+    window.addEventListener("pagehide", onPageHide, { signal });
     window.addEventListener("pageshow", onPageShow, { signal });
   }
 
@@ -216,5 +275,6 @@
   if (isTop) {
     chrome.runtime.onMessage.addListener(onMessage);
     loadSettings(); // frames wait until they see a swipe, because most never do
+    if (arrival?.type === "back_forward") carryOn();
   }
 })();

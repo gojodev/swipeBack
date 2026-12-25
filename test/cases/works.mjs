@@ -17,13 +17,10 @@ export default function (lab) {
   goes("forward", "right on a plain page", "<p>hello");
   goes("back", "a slightly curved swipe", "<p>hello", (tab) => tab.wheel([[-30, 4], [-30, 8], [-30, 12], [-30, 10], [-30, 6], [-30, 2], [-30, 0], [-30, 0]]));
   goes("back", "a slow swipe", "<p>hello", (tab) => tab.swipe(-9, { events: 25, every: 60 }));
-  goes("back", "straight after scrolling down, without a pause", `<div style="height:4000px">tall`, async (tab) => {
-    await tab.swipe(0, { dy: 40, events: 15 });
-    await tab.swipe(-30);
-  });
+  goes("back", "straight after scrolling down, without a pause", `<div style="height:4000px">tall`, (tab) => tab.wheel([...Array(15).fill([0, 40]), ...Array(10).fill([-30])]));
   goes("back", "a page that overflows by a few pixels, like Steam's store", `<body style="margin:0"><div style="width:calc(100vw + 7px)">wide`, async (tab) => {
     await tab.swipe(20, { events: 3 });
-    assert.equal(await tab.evaluate("document.scrollingElement.scrollLeft"), 7);
+    await tab.waitFor("document.scrollingElement.scrollLeft === 7");
     await sleep(1200);
     await tab.swipe(-30);
   });

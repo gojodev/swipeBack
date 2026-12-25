@@ -148,7 +148,7 @@ h1 {
   white-space: nowrap;
 }
 
-#unavailable .eyebrow {
+#search-page .eyebrow {
   margin-bottom: 6px;
 }
 
@@ -172,13 +172,6 @@ button {
 
 button:hover {
   opacity: 0.88;
-}
-
-button:disabled {
-  border-color: var(--line);
-  background: none;
-  color: var(--muted);
-  cursor: default;
 }
 
 fieldset {

@@ -9,6 +9,7 @@ Swipe with two fingers on your touchpad to go back or forward. Made for Opera GX
 - Swipe right to go **back**, swipe left to go **forward**.
 - An arrow follows your fingers. Let go before its ring is full and nothing happens.
 - When there is no page to go to, the arrow stays dim.
+- Alt + ← or → and the back and forward buttons on a mouse show the same arrow.
 
 ## Reading sideways won't lose your page
 
@@ -43,19 +44,19 @@ Click the SwipeBack icon in the toolbar.
 
 - **On or off for this site**
 - **Swipe distance**: short, normal or long. Longer is harder to trigger by accident.
-- **Show the arrow while swiping**
+- **Show the arrow while swiping**, and for the keys and mouse buttons
 
 You can also give back and forward their own keyboard shortcuts in `opera://extensions/shortcuts`.
 
 ## Where it can't work
 
-Browsers keep extensions off their own pages, such as settings and the start page, and off extension stores. The popup has back and forward buttons for those.
+Browsers keep extensions off their own pages, such as Opera's Speed Dial, settings and the PDF viewer, and off extension stores. You can swipe back to the Speed Dial, but not away from it. Alt + ← and → still work there, without the arrow. The buttons on a mouse don't.
 
 ## Permissions
 
 | Permission | Why |
 | --- | --- |
-| Read and change data on all sites | To notice swipes and draw the arrow on any page |
+| Read and change data on all sites | To notice swipes, Alt + arrows and mouse buttons, and draw the arrow on any page |
 | `storage` | To remember your settings |
 | `scripting` | To start in tabs that were already open when you installed or updated it |
 
@@ -75,8 +76,8 @@ Tests can't feel like a real touchpad, so there is a hands-on playground too: op
 
 ```
 ├─ manifest.json
-├─ background.js        updates open tabs, passes on swipes from embedded frames
-├─ content.js           runs in every page: wheel events in, back or forward out
+├─ background.js        updates open tabs, handles shortcuts, passes on swipes from embedded frames
+├─ content.js           runs in every page: swipes in, back or forward out, and the arrow for keys and mouse buttons
 ├─ lib/
 │  ├─ gesture.js        decides what counts as a swipe
 │  ├─ scrolling.js      decides whether the page needs the movement itself
